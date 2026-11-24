@@ -7,7 +7,6 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
-import re
 from .errors import ServiceNowError
 
 # https://docs.servicenow.com/bundle/tokyo-platform-user-interface/page/use/common-ui-elements/reference/r_OpAvailableFiltersQueries.html
@@ -246,6 +245,15 @@ def construct_sysparm_query_from_query(query):
 
 
 def reduce_query_options_to_sysparm_query(sysparm_query=None, query=None):
+    """
+    Reduce the query and sysparm_query options into a single sysparm_query string.
+
+    The structured query takes precedence: when both options are given,
+    sysparm_query is discarded and query is serialized instead. When neither
+    is given, an empty string is returned.
+
+    Raises ServiceNowError if the query cannot be parsed.
+    """
     if sysparm_query is None:
         sysparm_query = ""
 
@@ -290,6 +298,14 @@ def strip_condition_from_sysparm_query(sysparm_query, condition_prefix):
 
 
 def append_condition_to_sysparm_query(sysparm_query, condition):
+    """
+    Append a condition to the query, to be ANDed with the existing ones.
+
+    The condition is added to every part of the query, including the parts
+    after a ^NQ (new query / OR) separator, so that every OR subquery is
+    constrained by it. Appending to an empty query yields the condition
+    itself.
+    """
     if not sysparm_query:
         return condition
 
@@ -301,5 +317,13 @@ def append_condition_to_sysparm_query(sysparm_query, condition):
 
 
 def set_sysparm_query_order_by(sysparm_query, field):
+    """
+    Order the query results by field, replacing any existing order.
+
+    Any ORDERBY or ORDERBYDESC directive already present in the query is
+    removed first, so that the results are ordered by field alone and not
+    by a combination of old and new directives. The new directive is
+    appended once, at the end of the query.
+    """
     q = strip_condition_from_sysparm_query(sysparm_query, "ORDERBY")
     return f"{q}^ORDERBY{field}" if q else f"ORDERBY{field}"
