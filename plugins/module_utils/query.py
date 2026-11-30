@@ -331,9 +331,12 @@ def set_sysparm_query_order_by(sysparm_query, field):
 
 def ensure_sys_id_in_fields(sysparm_fields):
     """
-    Make sure sys_id is in the requested fields, so that it can be used for
-    pagination. Return the fields and whether sys_id had to be added.
-    No field list means all fields are returned, sys_id included.
+    Return sysparm_fields with sys_id added if it is not already listed, so
+    that it can be used for pagination. As a result, sys_id is also returned
+    to the caller.
+
+    An empty field list is returned unchanged, since no field list means all
+    fields are returned, sys_id included.
     """
     if not sysparm_fields:
         return sysparm_fields
