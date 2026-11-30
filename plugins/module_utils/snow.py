@@ -83,23 +83,32 @@ class SNowClient:
         total = 1  # Dummy value that ensures loop executes at least once
 
         while offset < total:
-            batch, total = self._get_paginated_list_page(
+            batch, count = self._get_paginated_list_page(
                 api_path, get_query=dict(base_query, sysparm_offset=offset), step=offset
             )
 
             yield batch
 
-            if total len(batch) == 0:
+            # x-total-count is a Table API header; generic APIs may not send it.
+            # Without it, total keeps its dummy value of 1, so the loop exits after
+            # the first page and only the first batch_size records are returned.
+            # Looping until an empty page would fix it, but could loop forever on
+            # endpoints that ignore sysparm_offset.
+            # Probably a latent bug.
+            if count is not None:
+                total = count
+            elif len(batch) == 0:
                 break
 
             offset += self.batch_size
 
     def _paginated_list_by_sys_id(self, api_path, base_query):
         last_sys_id = None
+        # The total count is not needed to paginate by sys_id, so skip computing it.
+        base_query = dict(base_query, sysparm_no_count="true")
         if "sysparm_fields" in base_query:
             base_query = dict(
                 base_query,
-                sysparm_no_count=True,
                 sysparm_fields=ensure_sys_id_in_fields(
                     base_query.get("sysparm_fields")
                 ),
@@ -115,14 +124,14 @@ class SNowClient:
                     sysparm_query, condition="sys_id>{0}".format(last_sys_id)
                 )
 
-            batch, total = self._get_paginated_list_page(
+            batch, _ = self._get_paginated_list_page(
                 api_path,
                 get_query=dict(base_query, sysparm_query=sysparm_query),
                 step="sys_id",
             )
 
             yield batch
-            if total == 0:
+            if len(batch) == 0:
                 break
 
             latest_sys_id = self._extract_sys_id_from_record(batch[-1])
@@ -135,17 +144,19 @@ class SNowClient:
             last_sys_id = latest_sys_id
 
     def _get_paginated_list_page(self, api_path, get_query, step=None):
-        total = 1
+        """
+        Fetch a single page. Return the records and the x-total-count header
+        value, or None when the header is not present.
+        """
         response = self.client.get(
             api_path,
             query=get_query,
         )
 
         batch = response.json["result"]
+        total = None
         if "x-total-count" in response.headers:
             total = int(response.headers["x-total-count"])
-        else:
-            total = len(batch)
 
         self._log_batch(len(batch), step, total)
         return batch, total
@@ -195,7 +206,7 @@ class SNowClient:
         return response.json["result"]
 
     def delete(self, api_path, sys_id):
-        response = self.client.delete("/".join((api_path.rstrip("/"), sys_id)))
+        self.client.delete("/".join((api_path.rstrip("/"), sys_id)))
 
     def _sanitize_query(self, query):
         query = query or dict()
