@@ -156,7 +156,7 @@ class SNowClient:
                     sysparm_query, condition="sys_id>{0}".format(last_sys_id)
                 )
 
-            batch, _ = self._get_paginated_list_page(
+            batch, _ = self._get_paginated_list_page(  # pylint: disable=disallowed-name
                 api_path,
                 get_query=dict(base_query, sysparm_query=sysparm_query),
                 step="sys_id",
