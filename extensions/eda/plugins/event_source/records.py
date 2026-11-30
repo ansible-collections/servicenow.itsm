@@ -187,6 +187,8 @@ class QueryFormatter:
         that can be used to query the table.
         We will remove any pre-existing timestamp field filter so that we can add our own, since that
         parameter will change as the plugin continues to run.
+        Any existing ORDERBY is replaced, so that results are ordered by order_by_field
+        (timestamp_field by default).
         """
         try:
             sysparm_query = reduce_query_options_to_sysparm_query(
@@ -220,6 +222,7 @@ class QueryFormatter:
         """
         Add the newest_seen timestamp onto our list query. This ensures that we are always polling for new and unseen records.
         We advance the timestamp by 1 second to avoid processing the same records multiple times.
+        Any existing condition on timestamp_field, including one added by an earlier poll, is replaced.
         """
         # Convert the latest polling start time to the user's timezone so we can use it in the query.
         timestamp_datetime_in_snow_tz = timestamp_datetime.astimezone(snow_timezone)

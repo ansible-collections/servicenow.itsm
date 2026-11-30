@@ -31,6 +31,13 @@ class SNowClient:
         self._batch_count = 0
 
     def _can_paginate_lists_by_sys_id(self, sysparm_query):
+        """
+        Return True if lists can be paginated by sys_id.
+
+        The client must support it (SUPPORTS_SYS_ID_PAGINATION), and the query
+        must not contain its own ORDERBY, since pagination by sys_id has to
+        order the results by sys_id.
+        """
         return self.SUPPORTS_SYS_ID_PAGINATION and (
             sysparm_query is None or "ORDERBY" not in sysparm_query
         )
@@ -58,6 +65,12 @@ class SNowClient:
         return list(records)  # list
 
     def _list_iter(self, api_path, query=None):
+        """
+        Yield every record matching the query, fetching one page at a time.
+
+        Pages are fetched by sys_id when possible, and by offset otherwise
+        (see _can_paginate_lists_by_sys_id).
+        """
         base_query = self._sanitize_query(query)
         base_query["sysparm_limit"] = self.batch_size
         sysparm_query = base_query.get("sysparm_query")
@@ -79,6 +92,13 @@ class SNowClient:
                 self._cleanup_memory()
 
     def _paginated_list_by_count(self, api_path, base_query):
+        """
+        Yield pages of records, using sysparm_offset to move between pages.
+
+        Used when pagination by sys_id is not possible. Records inserted or
+        deleted while listing shift the offsets, so records may be skipped or
+        returned twice.
+        """
         offset = 0
         total = 1  # Dummy value that ensures loop executes at least once
 
@@ -103,6 +123,18 @@ class SNowClient:
             offset += self.batch_size
 
     def _paginated_list_by_sys_id(self, api_path, base_query):
+        """
+        Yield pages of records ordered by sys_id. Each page starts after the
+        last sys_id of the previous page.
+
+        Unlike offsets, this is not affected by records being inserted or
+        deleted while listing. Paging stops at the first empty page.
+
+        If sysparm_fields is set, sys_id is added to it, so the returned
+        records always include sys_id.
+
+        Raises ServiceNowError if a page does not get past the previous one.
+        """
         last_sys_id = None
         # The total count is not needed to paginate by sys_id, so skip computing it.
         base_query = dict(base_query, sysparm_no_count="true")
@@ -147,6 +179,8 @@ class SNowClient:
         """
         Fetch a single page. Return the records and the x-total-count header
         value, or None when the header is not present.
+
+        step is only used for logging, e.g. the current offset.
         """
         response = self.client.get(
             api_path,
@@ -214,6 +248,12 @@ class SNowClient:
         return query
 
     def _extract_sys_id_from_record(self, record):
+        """
+        Return the sys_id of a record, or None if the record has no sys_id.
+
+        With sysparm_display_value=all, sys_id is a dict holding both the
+        value and the display value; its value is returned in that case.
+        """
         sys_id = record.get("sys_id", None)
         if isinstance(sys_id, dict):
             try:
