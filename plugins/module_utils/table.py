@@ -18,15 +18,13 @@ def _query(original=None):
 
 
 class TableClient(snow.SNowClient):
+    SUPPORTS_SYS_ID_PAGINATION = True
+
     def __init__(self, client, batch_size=1000, memory_efficient=False):
         super(TableClient, self).__init__(client, batch_size, memory_efficient)
 
     def list_records(self, table, query=None):
         return self.list(self.path(table), query)
-
-    def list_records_generator(self, table, query=None):
-        """Memory-efficient generator-based record listing"""
-        return self.list_generator(self.path(table), query)
 
     def get_record(self, table, query, must_exist=False):
         return self.get(self.path(table), query, must_exist)

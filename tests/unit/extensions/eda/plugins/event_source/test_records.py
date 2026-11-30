@@ -41,9 +41,7 @@ def test_get_tz_aware_datetime_from_string_errors():
 
 
 class TestQueryFormatter:
-    @patch(
-        "extensions.eda.plugins.event_source.records.construct_sysparm_query_from_query"
-    )
+    @patch("plugins.module_utils.query.construct_sysparm_query_from_query")
     def test_format_and_clean_query_parameters_query(
         self, construct_sysparm_query_from_query
     ):

@@ -18,11 +18,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+EMPTY_PAGE = Response(200, '{"result": []}')
+
+
 class TestTableListRecords:
     def test_empty_response(self, client):
-        client.get.return_value = Response(
-            200, '{"result": []}', {"X-Total-Count": "0"}
-        )
+        client.get.return_value = EMPTY_PAGE
         t = table.TableClient(client)
 
         records = t.list_records("my_table")
@@ -33,27 +34,27 @@ class TestTableListRecords:
             query=dict(
                 sysparm_exclude_reference_link="true",
                 sysparm_limit=1000,
-                sysparm_offset=0,
+                sysparm_no_count="true",
+                sysparm_query="ORDERBYsys_id",
             ),
         )
 
     def test_non_empty_response(self, client):
-        client.get.return_value = Response(
-            200, '{"result": [{"a": 3, "b": "sys_id"}]}', {"X-Total-Count": "1"}
+        client.get.side_effect = (
+            Response(200, '{"result": [{"a": 3, "sys_id": "1"}]}'),
+            EMPTY_PAGE,
         )
         t = table.TableClient(client)
 
         records = t.list_records("my_table")
 
-        assert [dict(a=3, b="sys_id")] == records
+        assert [dict(a=3, sys_id="1")] == records
 
     def test_query_passing(self, client):
-        client.get.return_value = Response(
-            200, '{"result": []}', {"X-Total-Count": "0"}
-        )
+        client.get.return_value = EMPTY_PAGE
         t = table.TableClient(client)
 
-        t.list_records("my_table", dict(a="b"))
+        t.list_records("my_table", dict(a="b", sysparm_query="state=1"))
 
         client.get.assert_called_once_with(
             "api/now/table/my_table",
@@ -61,11 +62,89 @@ class TestTableListRecords:
                 sysparm_exclude_reference_link="true",
                 a="b",
                 sysparm_limit=1000,
-                sysparm_offset=0,
+                sysparm_no_count="true",
+                sysparm_query="state=1^ORDERBYsys_id",
             ),
         )
 
     def test_pagination(self, client):
+        client.get.side_effect = (
+            Response(200, '{"result": [{"a": 3, "sys_id": "1"}]}'),
+            Response(200, '{"result": [{"a": 2, "sys_id": "2"}]}'),
+            EMPTY_PAGE,
+        )
+        t = table.TableClient(client, batch_size=1)
+
+        records = t.list_records("my_table")
+
+        assert [dict(a=3, sys_id="1"), dict(a=2, sys_id="2")] == records
+        assert 3 == len(client.get.mock_calls)
+        base_query = dict(
+            sysparm_exclude_reference_link="true",
+            sysparm_limit=1,
+            sysparm_no_count="true",
+        )
+        client.get.assert_any_call(
+            "api/now/table/my_table",
+            query=dict(base_query, sysparm_query="ORDERBYsys_id"),
+        )
+        client.get.assert_any_call(
+            "api/now/table/my_table",
+            query=dict(base_query, sysparm_query="ORDERBYsys_id^sys_id>1"),
+        )
+        client.get.assert_any_call(
+            "api/now/table/my_table",
+            query=dict(base_query, sysparm_query="ORDERBYsys_id^sys_id>2"),
+        )
+
+    def test_pagination_display_value_all(self, client):
+        client.get.side_effect = (
+            Response(
+                200,
+                '{"result": [{"sys_id": {"value": "1", "display_value": "1"}}]}',
+            ),
+            EMPTY_PAGE,
+        )
+        t = table.TableClient(client, batch_size=1)
+
+        records = t.list_records("my_table", dict(sysparm_display_value="all"))
+
+        assert [dict(sys_id=dict(value="1", display_value="1"))] == records
+        client.get.assert_called_with(
+            "api/now/table/my_table",
+            query=dict(
+                sysparm_exclude_reference_link="true",
+                sysparm_display_value="all",
+                sysparm_limit=1,
+                sysparm_no_count="true",
+                sysparm_query="ORDERBYsys_id^sys_id>1",
+            ),
+        )
+
+    def test_pagination_adds_sys_id_to_fields(self, client):
+        client.get.return_value = EMPTY_PAGE
+        t = table.TableClient(client)
+
+        t.list_records("my_table", dict(sysparm_fields="number,state"))
+
+        query = client.get.call_args.kwargs["query"]
+        assert "sys_id" in query["sysparm_fields"].split(",")
+
+    def test_pagination_missing_sys_id(self, client):
+        client.get.return_value = Response(200, '{"result": [{"a": 3}]}')
+        t = table.TableClient(client)
+
+        with pytest.raises(errors.ServiceNowError, match="did not advance"):
+            t.list_records("my_table")
+
+    def test_pagination_sys_id_not_advancing(self, client):
+        client.get.return_value = Response(200, '{"result": [{"sys_id": "1"}]}')
+        t = table.TableClient(client)
+
+        with pytest.raises(errors.ServiceNowError, match="did not advance"):
+            t.list_records("my_table")
+
+    def test_pagination_by_offset_with_order_by(self, client):
         client.get.side_effect = (
             Response(
                 200, '{"result": [{"a": 3, "b": "sys_id"}]}', {"X-Total-Count": "2"}
@@ -76,47 +155,51 @@ class TestTableListRecords:
         )
         t = table.TableClient(client, batch_size=1)
 
-        records = t.list_records("my_table")
+        records = t.list_records("my_table", dict(sysparm_query="ORDERBYnumber"))
 
         assert [dict(a=3, b="sys_id"), dict(a=2, b="sys_ie")] == records
         assert 2 == len(client.get.mock_calls)
-        client.get.assert_any_call(
-            "api/now/table/my_table",
-            query=dict(
-                sysparm_exclude_reference_link="true", sysparm_limit=1, sysparm_offset=0
-            ),
+        base_query = dict(
+            sysparm_exclude_reference_link="true",
+            sysparm_limit=1,
+            sysparm_query="ORDERBYnumber",
         )
         client.get.assert_any_call(
-            "api/now/table/my_table",
-            query=dict(
-                sysparm_exclude_reference_link="true", sysparm_limit=1, sysparm_offset=1
-            ),
+            "api/now/table/my_table", query=dict(base_query, sysparm_offset=0)
+        )
+        client.get.assert_any_call(
+            "api/now/table/my_table", query=dict(base_query, sysparm_offset=1)
         )
 
 
 class TestTableGetRecord:
     def test_single_match(self, client):
-        client.get.return_value = Response(
-            200, '{"result": [{"a": 3, "b": "sys_id"}]}', {"X-Total-Count": "1"}
+        client.get.side_effect = (
+            Response(200, '{"result": [{"a": 3, "sys_id": "1"}]}'),
+            EMPTY_PAGE,
         )
         t = table.TableClient(client)
 
         record = t.get_record("my_table", dict(our="query"))
 
-        assert dict(a=3, b="sys_id") == record
+        assert dict(a=3, sys_id="1") == record
         client.get.assert_called_with(
             "api/now/table/my_table",
             query=dict(
                 sysparm_exclude_reference_link="true",
                 our="query",
                 sysparm_limit=1000,
-                sysparm_offset=0,
+                sysparm_no_count="true",
+                sysparm_query="ORDERBYsys_id^sys_id>1",
             ),
         )
 
     def test_multiple_matches(self, client):
-        client.get.return_value = Response(
-            200, '{"result": [{"a": 3}, {"b": 4}]}', {"X-Total-Count": "1"}
+        client.get.side_effect = (
+            Response(
+                200, '{"result": [{"a": 3, "sys_id": "1"}, {"b": 4, "sys_id": "2"}]}'
+            ),
+            EMPTY_PAGE,
         )
         t = table.TableClient(client)
 

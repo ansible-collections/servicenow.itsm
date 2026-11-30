@@ -194,6 +194,7 @@ class TestInstance:
             SN_CLIENT_CERTIFICATE_FILE="client_certificate_file",
             SN_CLIENT_KEY_FILE="client_key_file",
             SN_TIMEOUT="100",
+            SN_INCLUDE_SENSITIVE_HEADERS="true",
         )
         mocker.patch("os.getenv", side_effect=lambda key, *a: env.get(key))
 
@@ -210,7 +211,8 @@ class TestInstance:
             grant_type="grant_type",
             client_certificate_file="client_certificate_file",
             client_key_file="client_key_file",
-            timeout="100",
+            timeout=100.0,
+            include_sensitive_headers=True,
         )
 
     def test_get_instance_from_env_missing_vars(self, mocker):
