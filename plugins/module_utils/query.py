@@ -327,3 +327,18 @@ def set_sysparm_query_order_by(sysparm_query, field):
     """
     q = strip_condition_from_sysparm_query(sysparm_query, "ORDERBY")
     return f"{q}^ORDERBY{field}" if q else f"ORDERBY{field}"
+
+
+def ensure_sys_id_in_fields(sysparm_fields):
+    """
+    Make sure sys_id is in the requested fields, so that it can be used for
+    pagination. Return the fields and whether sys_id had to be added.
+    No field list means all fields are returned, sys_id included.
+    """
+    if not sysparm_fields:
+        return sysparm_fields
+
+    if "sys_id" in [field.strip() for field in sysparm_fields.split(",")]:
+        return sysparm_fields
+
+    return sysparm_fields + ",sys_id"

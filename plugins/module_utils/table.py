@@ -18,6 +18,8 @@ def _query(original=None):
 
 
 class TableClient(snow.SNowClient):
+    SUPPORTS_SYS_ID_PAGINATION = True
+
     def __init__(self, client, batch_size=1000, memory_efficient=False):
         super(TableClient, self).__init__(client, batch_size, memory_efficient)
 
