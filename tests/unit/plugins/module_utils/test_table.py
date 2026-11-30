@@ -196,7 +196,9 @@ class TestTableGetRecord:
 
     def test_multiple_matches(self, client):
         client.get.side_effect = (
-            Response(200, '{"result": [{"a": 3, "sys_id": "1"}, {"b": 4, "sys_id": "2"}]}'),
+            Response(
+                200, '{"result": [{"a": 3, "sys_id": "1"}, {"b": 4, "sys_id": "2"}]}'
+            ),
             EMPTY_PAGE,
         )
         t = table.TableClient(client)
