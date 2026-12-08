@@ -128,55 +128,73 @@ class SNowClient:
         last sys_id of the previous page.
 
         Unlike offsets, this is not affected by records being inserted or
-        deleted while listing. Paging stops at the first empty page.
+        deleted while listing.
+
+        ServiceNow applies sysparm_limit before ACLs, so a page can come back
+        empty even though more records follow. When x-total-count is available,
+        an empty page moves sysparm_offset forward from the same sys_id instead
+        of ending the listing. Without it (e.g. sysparm_no_count is set), paging
+        stops at the first empty page.
 
         If sysparm_fields is set, sys_id is added to it, so the returned
         records always include sys_id.
 
         Raises ServiceNowError if a page does not get past the previous one.
         """
-        last_sys_id = None
-        # The total count is not needed to paginate by sys_id, so skip computing it
-        # unless the caller explicitly set sysparm_no_count.
-        if "sysparm_no_count" not in base_query:
-            base_query = dict(base_query, sysparm_no_count="true")
-
-        if "sysparm_fields" in base_query:
+        if base_query.get("sysparm_fields"):
             base_query = dict(
                 base_query,
-                sysparm_fields=ensure_sys_id_in_fields(
-                    base_query.get("sysparm_fields")
-                ),
+                sysparm_fields=ensure_sys_id_in_fields(base_query["sysparm_fields"]),
             )
-        base_sysparm_query = base_query.get("sysparm_query")
+        ordered_query = set_sysparm_query_order_by(
+            base_query.get("sysparm_query"), field="sys_id"
+        )
 
+        last_sys_id = None
+        offset = 0
         while True:
-            sysparm_query = set_sysparm_query_order_by(
-                base_sysparm_query, field="sys_id"
-            )
+            sysparm_query = ordered_query
             if last_sys_id is not None:
                 sysparm_query = append_condition_to_sysparm_query(
-                    sysparm_query, condition="sys_id>{0}".format(last_sys_id)
+                    ordered_query, condition="sys_id>{0}".format(last_sys_id)
                 )
-
-            batch, _ = self._get_paginated_list_page(  # pylint: disable=disallowed-name
+            # remaining_count is the number of records matching this request's
+            # query, i.e. after last_sys_id, counted before ACLs are applied.
+            batch, remaining_count = self._get_paginated_list_page(
                 api_path,
-                get_query=dict(base_query, sysparm_query=sysparm_query),
-                step="sys_id",
+                get_query=dict(
+                    base_query, sysparm_query=sysparm_query, sysparm_offset=offset
+                ),
+                step=offset,
             )
-
             yield batch
-            if len(batch) == 0:
-                break
 
-            latest_sys_id = self._extract_sys_id_from_record(batch[-1])
-            if latest_sys_id == last_sys_id or latest_sys_id is None:
-                raise errors.ServiceNowError(
-                    "Searching using sys_id (%s) did not advance. This is a bug."
-                    % latest_sys_id
-                )
+            if (
+                remaining_count is not None
+                and offset + self.batch_size >= remaining_count
+            ):
+                break  # Nothing left after last_sys_id
+            if batch:
+                last_sys_id = self._next_sys_id(batch, last_sys_id)
+                offset = 0
+            elif remaining_count is not None:
+                # Every record on the page was hidden by ACLs
+                offset += self.batch_size
+            else:
+                break  # Empty page, and no count to tell whether more records follow
 
-            last_sys_id = latest_sys_id
+    def _next_sys_id(self, batch, last_sys_id):
+        """
+        Return the sys_id of the last record in batch, to continue paging from.
+
+        Raises ServiceNowError if it is missing or did not move past last_sys_id.
+        """
+        sys_id = self._extract_sys_id_from_record(batch[-1])
+        if sys_id is None or sys_id == last_sys_id:
+            raise errors.ServiceNowError(
+                "Searching using sys_id (%s) did not advance. This is a bug." % sys_id
+            )
+        return sys_id
 
     def _get_paginated_list_page(self, api_path, get_query, step=None):
         """

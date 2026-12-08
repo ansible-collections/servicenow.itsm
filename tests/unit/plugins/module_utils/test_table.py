@@ -21,6 +21,12 @@ pytestmark = pytest.mark.skipif(
 EMPTY_PAGE = Response(200, '{"result": []}')
 
 
+def page(sys_ids, count):
+    """A Table API page holding the given sys_ids, with an X-Total-Count header."""
+    records = ", ".join('{"sys_id": "%s"}' % sys_id for sys_id in sys_ids)
+    return Response(200, '{"result": [%s]}' % records, {"X-Total-Count": str(count)})
+
+
 class TestTableListRecords:
     def test_empty_response(self, client):
         client.get.return_value = EMPTY_PAGE
@@ -34,7 +40,7 @@ class TestTableListRecords:
             query=dict(
                 sysparm_exclude_reference_link="true",
                 sysparm_limit=1000,
-                sysparm_no_count="true",
+                sysparm_offset=0,
                 sysparm_query="ORDERBYsys_id",
             ),
         )
@@ -62,7 +68,7 @@ class TestTableListRecords:
                 sysparm_exclude_reference_link="true",
                 a="b",
                 sysparm_limit=1000,
-                sysparm_no_count="true",
+                sysparm_offset=0,
                 sysparm_query="state=1^ORDERBYsys_id",
             ),
         )
@@ -82,7 +88,7 @@ class TestTableListRecords:
         base_query = dict(
             sysparm_exclude_reference_link="true",
             sysparm_limit=1,
-            sysparm_no_count="true",
+            sysparm_offset=0,
         )
         client.get.assert_any_call(
             "api/now/table/my_table",
@@ -116,7 +122,7 @@ class TestTableListRecords:
                 sysparm_exclude_reference_link="true",
                 sysparm_display_value="all",
                 sysparm_limit=1,
-                sysparm_no_count="true",
+                sysparm_offset=0,
                 sysparm_query="ORDERBYsys_id^sys_id>1",
             ),
         )
@@ -152,6 +158,110 @@ class TestTableListRecords:
 
         with pytest.raises(errors.ServiceNowError, match="did not advance"):
             t.list_records("my_table")
+
+    def test_pagination_does_not_disable_count(self, client):
+        # x-total-count is needed to page past pages emptied by ACLs.
+        client.get.return_value = EMPTY_PAGE
+        t = table.TableClient(client)
+
+        t.list_records("my_table")
+
+        assert "sysparm_no_count" not in client.get.call_args.kwargs["query"]
+
+    def test_pagination_stops_when_count_is_reached(self, client):
+        client.get.return_value = page(["1"], count=1)
+        t = table.TableClient(client)
+
+        records = t.list_records("my_table")
+
+        assert [dict(sys_id="1")] == records
+        client.get.assert_called_once()
+
+    def test_pagination_acl_short_page(self, client):
+        # Records 1-4 exist, 2 is hidden by ACLs. sysparm_limit is applied
+        # before ACLs, so the first page only holds record 1.
+        client.get.side_effect = (
+            page(["1"], count=4),
+            page(["3"], count=3),
+            page(["4"], count=1),
+        )
+        t = table.TableClient(client, batch_size=2)
+
+        records = t.list_records("my_table")
+
+        assert ["1", "3", "4"] == [r["sys_id"] for r in records]
+        assert [
+            ("ORDERBYsys_id", 0),
+            ("ORDERBYsys_id^sys_id>1", 0),
+            ("ORDERBYsys_id^sys_id>3", 0),
+        ] == [
+            (c.kwargs["query"]["sysparm_query"], c.kwargs["query"]["sysparm_offset"])
+            for c in client.get.call_args_list
+        ]
+
+    def test_pagination_acl_empty_intermediate_page(self, client):
+        # Records 1-5 exist, 2 and 3 are hidden by ACLs, so the second page
+        # comes back empty even though records 4 and 5 follow.
+        client.get.side_effect = (
+            page(["1"], count=5),
+            page([], count=4),
+            page(["4", "5"], count=4),
+        )
+        t = table.TableClient(client, batch_size=2)
+
+        records = t.list_records("my_table")
+
+        assert ["1", "4", "5"] == [r["sys_id"] for r in records]
+        assert [
+            ("ORDERBYsys_id", 0),
+            ("ORDERBYsys_id^sys_id>1", 0),
+            ("ORDERBYsys_id^sys_id>1", 2),
+        ] == [
+            (c.kwargs["query"]["sysparm_query"], c.kwargs["query"]["sysparm_offset"])
+            for c in client.get.call_args_list
+        ]
+
+    def test_pagination_acl_empty_first_page(self, client):
+        client.get.side_effect = (
+            page([], count=3),
+            page(["3"], count=3),
+        )
+        t = table.TableClient(client, batch_size=2)
+
+        records = t.list_records("my_table")
+
+        assert ["3"] == [r["sys_id"] for r in records]
+        assert [("ORDERBYsys_id", 0), ("ORDERBYsys_id", 2)] == [
+            (c.kwargs["query"]["sysparm_query"], c.kwargs["query"]["sysparm_offset"])
+            for c in client.get.call_args_list
+        ]
+
+    def test_pagination_acl_all_records_hidden(self, client):
+        client.get.side_effect = (
+            page([], count=3),
+            page([], count=3),
+        )
+        t = table.TableClient(client, batch_size=2)
+
+        records = t.list_records("my_table")
+
+        assert [] == records
+        assert 2 == len(client.get.mock_calls)
+
+    def test_pagination_without_count_stops_at_empty_page(self, client):
+        # Without x-total-count, an empty page cannot be told apart from the
+        # end of the list, so paging stops there.
+        client.get.side_effect = (
+            Response(200, '{"result": [{"sys_id": "1"}]}'),
+            EMPTY_PAGE,
+            Response(200, '{"result": [{"sys_id": "4"}]}'),
+        )
+        t = table.TableClient(client, batch_size=2)
+
+        records = t.list_records("my_table", dict(sysparm_no_count="true"))
+
+        assert [dict(sys_id="1")] == records
+        assert 2 == len(client.get.mock_calls)
 
     def test_pagination_by_offset_with_order_by(self, client):
         client.get.side_effect = (
@@ -198,7 +308,7 @@ class TestTableGetRecord:
                 sysparm_exclude_reference_link="true",
                 our="query",
                 sysparm_limit=1000,
-                sysparm_no_count="true",
+                sysparm_offset=0,
                 sysparm_query="ORDERBYsys_id^sys_id>1",
             ),
         )

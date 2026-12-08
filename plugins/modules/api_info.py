@@ -89,6 +89,9 @@ options:
     description:
       - Do not execute a select count(*) on table.
       - Default is set to C(false).
+      - When querying a table with O(resource), the record count is used to page past pages
+        that come back empty because ACLs hide all of their records. With O(no_count=true),
+        paging stops at the first empty page, so records after it may be missing.
     type: bool
     default: False
 notes:
