@@ -62,6 +62,9 @@ options:
   columns:
     description:
       - List of fields/columns to return in the response.
+      - When querying a table with O(resource), C(sys_id) is always included in the returned
+        records, even if not listed, because it is required for pagination. This does not
+        apply when O(sysparm_query) contains its own C(ORDERBY).
     type: list
     elements: str
     default: []

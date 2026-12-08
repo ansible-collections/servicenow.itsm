@@ -121,6 +121,15 @@ class TestTableListRecords:
             ),
         )
 
+    def test_pagination_keeps_caller_no_count(self, client):
+        client.get.return_value = EMPTY_PAGE
+        t = table.TableClient(client)
+
+        t.list_records("my_table", dict(sysparm_no_count=False))
+
+        query = client.get.call_args.kwargs["query"]
+        assert query["sysparm_no_count"] is False
+
     def test_pagination_adds_sys_id_to_fields(self, client):
         client.get.return_value = EMPTY_PAGE
         t = table.TableClient(client)

@@ -136,8 +136,11 @@ class SNowClient:
         Raises ServiceNowError if a page does not get past the previous one.
         """
         last_sys_id = None
-        # The total count is not needed to paginate by sys_id, so skip computing it.
-        base_query = dict(base_query, sysparm_no_count="true")
+        # The total count is not needed to paginate by sys_id, so skip computing it
+        # unless the caller explicitly set sysparm_no_count.
+        if "sysparm_no_count" not in base_query:
+            base_query = dict(base_query, sysparm_no_count="true")
+
         if "sysparm_fields" in base_query:
             base_query = dict(
                 base_query,
