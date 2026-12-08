@@ -63,6 +63,7 @@ class TestQueryFormatter:
                 "foo^bar^ORDERBYsys_updated_on",
             ),
             ("foo^ORDERBYbizz^bar", "foo^bar^ORDERBYsys_updated_on"),
+            ("foo^EQ", "foo^ORDERBYsys_updated_on"),
         ],
     )
     def test_format_and_clean_query_parameters_sysparm(self, sysparm_query, expected):
@@ -105,6 +106,10 @@ class TestQueryFormatter:
             ),
             (
                 "foo^sys_updated_on>2026-01-01 12:00:00",
+                "foo^sys_updated_on>=javascript:gs.dateGenerate('2025-01-01', '12:00:01')",
+            ),
+            (
+                "foo^EQ",
                 "foo^sys_updated_on>=javascript:gs.dateGenerate('2025-01-01', '12:00:01')",
             ),
         ],

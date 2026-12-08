@@ -8,6 +8,7 @@ from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
 import sys
+import types
 
 import pytest
 from ansible_collections.servicenow.itsm.plugins.module_utils import errors, table
@@ -102,6 +103,65 @@ class TestTableListRecords:
             "api/now/table/my_table",
             query=dict(base_query, sysparm_query="ORDERBYsys_id^sys_id>2"),
         )
+
+    def test_pagination_query_with_end_of_query_marker(self, client):
+        # Queries copied from the ServiceNow UI often end with ^EQ. The paging
+        # conditions must not be placed after it.
+        client.get.side_effect = (
+            Response(200, '{"result": [{"sys_id": "1"}]}'),
+            EMPTY_PAGE,
+        )
+        t = table.TableClient(client, batch_size=1)
+
+        t.list_records("my_table", dict(sysparm_query="active=true^EQ"))
+
+        assert [
+            "active=true^ORDERBYsys_id",
+            "active=true^ORDERBYsys_id^sys_id>1",
+        ] == [c.kwargs["query"]["sysparm_query"] for c in client.get.call_args_list]
+
+    def test_pagination_new_query(self, client):
+        # The sys_id cursor must constrain every ^NQ subquery, otherwise the
+        # unconstrained ones would return the first page again.
+        client.get.side_effect = (
+            Response(200, '{"result": [{"sys_id": "1"}]}'),
+            EMPTY_PAGE,
+        )
+        t = table.TableClient(client, batch_size=1)
+
+        t.list_records("my_table", dict(sysparm_query="a=1^NQb=2"))
+
+        assert [
+            "a=1^NQb=2^ORDERBYsys_id",
+            "a=1^sys_id>1^NQb=2^ORDERBYsys_id^sys_id>1",
+        ] == [c.kwargs["query"]["sysparm_query"] for c in client.get.call_args_list]
+
+    def test_pagination_memory_efficient(self, client):
+        client.get.side_effect = (
+            Response(200, '{"result": [{"sys_id": "1"}]}'),
+            Response(200, '{"result": [{"sys_id": "2"}]}'),
+            EMPTY_PAGE,
+        )
+        t = table.TableClient(client, batch_size=1, memory_efficient=True)
+
+        records = t.list_records("my_table")
+
+        assert isinstance(records, types.GeneratorType)
+        client.get.assert_not_called()
+        assert dict(sys_id="1") == next(records)
+        client.get.assert_called_once()
+        assert [dict(sys_id="2")] == list(records)
+        assert 3 == len(client.get.mock_calls)
+
+    def test_pagination_display_value_all_without_value(self, client):
+        client.get.return_value = Response(
+            200, '{"result": [{"sys_id": {"display_value": "1"}}]}'
+        )
+        t = table.TableClient(client)
+
+        with pytest.raises(errors.ServiceNowError, match="did not advance"):
+            t.list_records("my_table")
+        client.get.assert_called_once()
 
     def test_pagination_display_value_all(self, client):
         client.get.side_effect = (

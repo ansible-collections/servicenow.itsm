@@ -277,7 +277,9 @@ def strip_condition_from_sysparm_query(sysparm_query, condition_prefix):
     in the query.
 
     Conditions are removed from every part of the query, including the
-    parts after a ^NQ (new query / OR) separator.
+    parts after a ^NQ (new query / OR) separator. The optional ^EQ
+    end-of-query marker is removed as well, so that conditions appended
+    later are not placed after it.
     """
     if not sysparm_query:
         return ""
@@ -287,7 +289,11 @@ def strip_condition_from_sysparm_query(sysparm_query, condition_prefix):
 
         conditions = []
         for condition in subquery.split("^"):
-            if not condition or condition.startswith(condition_prefix):
+            if (
+                not condition
+                or condition == "EQ"
+                or condition.startswith(condition_prefix)
+            ):
                 continue
             conditions.append(condition)
 
@@ -303,15 +309,24 @@ def append_condition_to_sysparm_query(sysparm_query, condition):
 
     The condition is added to every part of the query, including the parts
     after a ^NQ (new query / OR) separator, so that every OR subquery is
-    constrained by it. Appending to an empty query yields the condition
-    itself.
+    constrained by it. The optional ^EQ end-of-query marker is removed, so
+    that the condition is not placed after it. Appending to an empty query
+    yields the condition itself.
     """
     if not sysparm_query:
         return condition
 
     subqueries = []
     for subquery in sysparm_query.split("^NQ"):
-        subqueries.append(subquery + "^" + condition)
+
+        conditions = []
+        for existing_condition in subquery.split("^"):
+            if not existing_condition or existing_condition == "EQ":
+                continue
+            conditions.append(existing_condition)
+
+        conditions.append(condition)
+        subqueries.append("^".join(conditions))
 
     return "^NQ".join(subqueries)
 

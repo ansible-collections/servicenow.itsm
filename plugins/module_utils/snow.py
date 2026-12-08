@@ -280,6 +280,6 @@ class SNowClient:
             try:
                 return sys_id["value"]
             except KeyError:
-                pass
+                return None
 
         return sys_id
