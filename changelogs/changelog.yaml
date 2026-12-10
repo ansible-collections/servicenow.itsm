@@ -512,6 +512,41 @@ releases:
     - document_required_permissions.yml
     - fix_now_inventory_sn_timeout_env_coercion.yml
     release_date: '2026-10-26'
+  2.18.0:
+    changes:
+      bugfixes:
+      - api - treat HTTP ``202 Accepted`` responses to ``POST`` requests as successful
+        instead of raising an ``Unexpected response - 202`` error. This is needed
+        for asynchronous endpoints such as the bulk change request CI association
+        API. (Fixes https://github.com/ansible-collections/servicenow.itsm/issues/603)
+      - now inventory plugin - raise a clear ``AnsibleParserError`` instead of a ``KeyError``
+        when the instance ``host`` is not set through the inventory file or the ``SN_HOST``
+        environment variable.
+      - now inventory plugin - resolved a deprecation warning about accessing the
+        templating environment. (Fixes https://github.com/ansible-collections/servicenow.itsm/issues/595)
+      - table client - paginate Table API list results by ``sys_id`` instead of by
+        offset, so that records are no longer skipped or returned twice when records
+        are inserted or deleted while a list is being fetched. This affects the info
+        modules, ``api_info`` with ``resource``, and the ``now`` inventory plugin.
+        Queries that set their own ``ORDERBY`` in ``sysparm_query`` keep the previous
+        offset-based pagination, so that their order is preserved.
+      - table client - when the record count is disabled (for example with ``no_count``
+        in ``api_info``), list results of queries without their own ``ORDERBY`` are
+        no longer cut off after the first page. Paging now continues until a page
+        comes back empty.
+      - table client - when the returned fields are limited (for example with ``columns``
+        in ``api_info`` or ``return_fields`` in ``configuration_item_info``), ``sys_id``
+        is now always included in the returned records, because it is required for
+        pagination.
+      major_changes:
+      - add support for SNOW Brazil release
+      - drop support for SNOW Yokohama release
+    fragments:
+    - 603-api-accept-202-response.yaml
+    - add-support-for-brazil.yml
+    - fix-table-list-pagination.yml
+    - inventory-compose-and-missing-host.yaml
+    release_date: '2026-12-10'
   2.2.0:
     changes:
       minor_changes:

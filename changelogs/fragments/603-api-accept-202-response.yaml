@@ -1,6 +1,0 @@
----
-bugfixes:
-  - api - treat HTTP ``202 Accepted`` responses to ``POST`` requests as successful instead of
-    raising an ``Unexpected response - 202`` error. This is needed for asynchronous endpoints
-    such as the bulk change request CI association API.
-    (Fixes https://github.com/ansible-collections/servicenow.itsm/issues/603)
