@@ -448,7 +448,7 @@ class Client:
 
     def post(self, path, data, query=None):
         resp = self.request("POST", path, data=data, query=query)
-        if resp.status in (200, 201):
+        if resp.status in (200, 201, 202):
             return resp
         raise UnexpectedAPIResponse(resp.status, resp.data)
 
