@@ -58,6 +58,8 @@ options:
       - A list of fields to return.
       - If defined you need to add "attachments" as a field to return if you wish also get related attachments data.
       - If C(return_fields) is not defined, all fields and also attachments will be returned.
+      - C(sys_id) is always included in the returned records, even if not listed, because it is
+        required for pagination. This does not apply when O(sysparm_query) contains its own C(ORDERBY).
     type: list
     elements: str
     required: false

@@ -62,6 +62,9 @@ options:
   columns:
     description:
       - List of fields/columns to return in the response.
+      - When querying a table with O(resource), C(sys_id) is always included in the returned
+        records, even if not listed, because it is required for pagination. This does not
+        apply when O(sysparm_query) contains its own C(ORDERBY).
     type: list
     elements: str
     default: []
@@ -86,6 +89,9 @@ options:
     description:
       - Do not execute a select count(*) on table.
       - Default is set to C(false).
+      - When querying a table with O(resource), the record count is used to page past pages
+        that come back empty because ACLs hide all of their records. With O(no_count=true),
+        paging stops at the first empty page, so records after it may be missing.
     type: bool
     default: False
 notes:

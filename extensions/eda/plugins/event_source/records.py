@@ -128,7 +128,6 @@ if project_root not in sys.path:
 import asyncio  # noqa: E402
 import gc  # noqa: E402
 import logging  # noqa: E402
-import re  # noqa: E402
 import resource  # noqa: E402
 from datetime import datetime, timezone, timedelta  # noqa: E402
 from typing import Any, Dict  # noqa: E402
@@ -136,10 +135,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError  # noqa: E402
 
 from ansible.errors import AnsibleParserError, AnsibleError  # noqa: E402
 from plugins.module_utils import client, table  # noqa: E402
+from plugins.module_utils.errors import ServiceNowError  # noqa: E402
 from plugins.module_utils.instance_config import (  # noqa: E402
     merge_env_with_param_instance,
 )
-from plugins.module_utils.query import construct_sysparm_query_from_query  # noqa: E402
+from plugins.module_utils.query import (  # noqa: E402
+    append_condition_to_sysparm_query,
+    reduce_query_options_to_sysparm_query,
+    set_sysparm_query_order_by,
+    strip_condition_from_sysparm_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,31 +187,25 @@ class QueryFormatter:
         that can be used to query the table.
         We will remove any pre-existing timestamp field filter so that we can add our own, since that
         parameter will change as the plugin continues to run.
+        Any existing ORDERBY is replaced, so that results are ordered by order_by_field
+        (timestamp_field by default).
         """
+        try:
+            sysparm_query = reduce_query_options_to_sysparm_query(
+                query=query, sysparm_query=sysparm_query
+            )
+        except ServiceNowError as e:
+            raise AnsibleParserError("Unable to parse query: %s" % e) from e
+
         if order_by_field is None:
             order_by_field = timestamp_field
 
-        if sysparm_query is None:
-            sysparm_query = ""
-
-        if query is not None:
-            try:
-                sysparm_query = construct_sysparm_query_from_query(query)
-            except ValueError as e:
-                raise AnsibleParserError("Unable to parse query: %s" % e)
-
-        # If the user specified a timestamp field or ORDERBY filter, we need to remove it from the query so that we can add our own.
-        # Escape special regex characters in the field name
-        escaped_timestamp_field = re.escape(timestamp_field)
-
-        sysparm_query = re.sub(
-            rf"\^?N?Q?{escaped_timestamp_field}[^\^]*(\^?)", r"\1", sysparm_query
+        sysparm_query = strip_condition_from_sysparm_query(
+            sysparm_query=sysparm_query, condition_prefix=timestamp_field
         )
-        sysparm_query = re.sub(r"\^?N?Q?ORDERBY[^\^]*(\^?)", r"\1", sysparm_query)
-
-        if len(sysparm_query) > 0:
-            sysparm_query += "^"
-        sysparm_query += f"ORDERBY{order_by_field}"
+        sysparm_query = set_sysparm_query_order_by(
+            sysparm_query=sysparm_query, field=order_by_field
+        )
 
         return {
             "sysparm_query": sysparm_query,
@@ -223,6 +222,7 @@ class QueryFormatter:
         """
         Add the newest_seen timestamp onto our list query. This ensures that we are always polling for new and unseen records.
         We advance the timestamp by 1 second to avoid processing the same records multiple times.
+        Any existing condition on timestamp_field, including one added by an earlier poll, is replaced.
         """
         # Convert the latest polling start time to the user's timezone so we can use it in the query.
         timestamp_datetime_in_snow_tz = timestamp_datetime.astimezone(snow_timezone)
@@ -237,14 +237,16 @@ class QueryFormatter:
         # Using >= ensures we capture records with the advanced timestamp or newer
         query_string = f"{timestamp_field}>=javascript:gs.dateGenerate('{timestamp_date_str}', '{timestamp_time_str}')"
 
-        # Escape special regex characters in the field name
-        escaped_timestamp_field = re.escape(timestamp_field)
-        if f"{timestamp_field}>" in sysparm_query:
-            sysparm_query = re.sub(
-                rf"{escaped_timestamp_field}>=?.*", query_string, sysparm_query
-            )
-        else:
-            sysparm_query += f"^{query_string}"
+        # Remove any previous condition on the timestamp field (including the
+        # one we injected on an earlier poll), then add the fresh one. Both
+        # helpers cover every part of the query, so OR (^NQ) subqueries are
+        # filtered as well.
+        sysparm_query = strip_condition_from_sysparm_query(
+            sysparm_query=sysparm_query, condition_prefix=timestamp_field
+        )
+        sysparm_query = append_condition_to_sysparm_query(
+            sysparm_query=sysparm_query, condition=query_string
+        )
 
         return sysparm_query
 
